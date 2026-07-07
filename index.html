@@ -153,7 +153,7 @@
     <div class="doc-box">
       <p><strong>What is this?</strong> A proof of concept for a proposed NIP: metadata-driven on-chain payments ("Sparks") triggered directly from a Nostr client.</p>
       <p><strong>How does it work?</strong> The recipient publishes a <code>wallets</code> array in their Kind&nbsp;0 profile (an extension to NIP-01). Each entry specifies an asset, a chain (CAIP-2), an address, and a deep-link template. The sending client reads this data, auto-detects available wallet extensions in the browser (<a href="https://eips.ethereum.org/EIPS/eip-6963" target="_blank">EIP-6963</a> for EVM, <a href="https://github.com/wallet-standard/wallet-standard" target="_blank">Wallet Standard</a> for Sui/Solana/Bitcoin), and opens the wallet — either via the extension API on desktop, or via deep link on mobile.</p>
-      <p><strong>Why not a Zap?</strong> A Spark (Kind&nbsp;9736) is distinct from a Zap (Kind&nbsp;9734/9735). Zaps are Lightning-only and settle in-app. Sparks open a native wallet and transfer on-chain assets — the actual transaction is signed and submitted by the user's wallet, not by the client.</p>
+      <p><strong>Why not a Zap?</strong> A Spark (Kind&nbsp;9736) is distinct from a Zap (Kind&nbsp;9734/9735). Zaps are Lightning-only and settle in-app. Sparks open a native wallet and transfer on-chain assets — the actual transaction is signed and submitted by the user's wallet, not by the client. There is no receipt event: the sender receives confirmation directly from their wallet extension or app.</p>
       <p><strong>Wallet detection:</strong> Fully generic — no wallet names are hardcoded anywhere. Detection relies exclusively on open standards (EIP-6963, Wallet Standard) with a capability-scan fallback for wallets with a broken Wallet Standard implementation.</p>
     </div>
 
@@ -573,7 +573,8 @@
   // Kind 9736 = Spark Request (Native Asset Payment Request).
   // Follows sequentially after 9734/9735 (Lightning Zap pair) — same payment
   // family, distinct mechanism: opens native wallet (extension or app) instead
-  // of settling in-app over Lightning. Kind 9737 is reserved for the receipt.
+  // of settling in-app over Lightning. No receipt event is defined: the sender
+  // receives confirmation directly from their wallet extension or app.
   function publishSparkRequest(recipientPubkey, asset, amount, onPublished) {
     var now  = Math.floor(Date.now() / 1000);
     var tags = [
