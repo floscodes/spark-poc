@@ -65,6 +65,14 @@
   a { color: #a855f7; }
   .btn-group { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 6px; }
   .btn-group button { margin: 0; }
+  .relay-row { display: flex; gap: 8px; margin-top: 10px; flex-wrap: wrap; align-items: center; }
+  .relay-row select {
+    background: #1a1a1a; color: #e0e0e0; border: 1px solid #333;
+    padding: 8px 10px; border-radius: 4px; font-family: monospace; font-size: 0.9em;
+    cursor: pointer; flex-shrink: 0;
+  }
+  .relay-row select:focus { outline: none; border-color: #7c3aed; }
+  .relay-row input { flex: 1; min-width: 160px; }
   #asset-buttons { display: flex; flex-wrap: wrap; }
   .amount-row { display: flex; align-items: center; gap: 10px; margin-top: 8px; flex-wrap: wrap; }
   .amount-row input { width: 170px; }
@@ -106,6 +114,18 @@
       <input type="text" id="recipient-pubkey"
         placeholder="hex pubkey of recipient"
         style="width:100%;" />
+      <div class="relay-row">
+        <select id="relay-select" onchange="onRelaySelect()">
+          <option value="wss://nos.lol">nos.lol</option>
+          <option value="wss://relay.damus.io">relay.damus.io</option>
+          <option value="wss://relay.nostr.band">relay.nostr.band</option>
+          <option value="wss://nostr.wine">nostr.wine</option>
+          <option value="wss://relay.snort.social">relay.snort.social</option>
+          <option value="wss://purplepag.es">purplepag.es</option>
+          <option value="custom">Custom…</option>
+        </select>
+        <input type="text" id="relay-input" value="wss://nos.lol" oninput="onRelayInput()" />
+      </div>
       <div class="btn-group" style="margin-top:12px;">
         <button onclick="fetchProfile()">Fetch from Relay</button>
         <button class="secondary" onclick="loadDemoProfile()">Load Demo Profile</button>
@@ -224,26 +244,53 @@
 
   // ── Relay ────────────────────────────────────────────────────────────────────
   var relay  = 'wss://nos.lol';
-  var socket = new WebSocket(relay);
+  var socket = null;
   var pendingProfileResolve = null;
   var pendingProfileTimer   = null;
 
-  socket.addEventListener('open', function() {
-    log('Connected to relay: ' + relay);
-  });
+  function connectRelay(url) {
+    if (socket && socket.readyState <= 1) socket.close();
+    relay  = url;
+    socket = new WebSocket(url);
+    socket.addEventListener('open', function() {
+      log('Connected to relay: ' + url);
+    });
+    socket.addEventListener('close', function() {
+      log('Relay disconnected: ' + url);
+    });
+    socket.addEventListener('error', function() {
+      log('Relay connection error: ' + url);
+    });
+    socket.addEventListener('message', function(evt) {
+      var msg = JSON.parse(evt.data);
+      if (msg[0] === 'EVENT' && msg[2] && msg[2].kind === 0 && pendingProfileResolve) {
+        clearTimeout(pendingProfileTimer);
+        var resolve = pendingProfileResolve;
+        pendingProfileResolve = null;
+        socket.send(JSON.stringify(['CLOSE', 'profile-sub']));
+        resolve(msg[2]);
+      }
+      if (msg[0] === 'OK')     log('Relay ACK — event accepted: ' + msg[2]);
+      if (msg[0] === 'NOTICE') log('Relay notice: ' + msg[1]);
+    });
+  }
 
-  socket.addEventListener('message', function(evt) {
-    var msg = JSON.parse(evt.data);
-    if (msg[0] === 'EVENT' && msg[2] && msg[2].kind === 0 && pendingProfileResolve) {
-      clearTimeout(pendingProfileTimer);
-      var resolve = pendingProfileResolve;
-      pendingProfileResolve = null;
-      socket.send(JSON.stringify(['CLOSE', 'profile-sub']));
-      resolve(msg[2]);
-    }
-    if (msg[0] === 'OK')     log('Relay ACK — event accepted: ' + msg[2]);
-    if (msg[0] === 'NOTICE') log('Relay notice: ' + msg[1]);
-  });
+  function onRelaySelect() {
+    var sel = document.getElementById('relay-select');
+    if (sel.value === 'custom') return;
+    document.getElementById('relay-input').value = sel.value;
+    connectRelay(sel.value);
+  }
+
+  function onRelayInput() {
+    var url = document.getElementById('relay-input').value.trim();
+    var sel = document.getElementById('relay-select');
+    var known = Array.from(sel.options).find(function(o) { return o.value === url; });
+    sel.value = known ? url : 'custom';
+    if (url.startsWith('wss://') || url.startsWith('ws://')) connectRelay(url);
+  }
+
+  connectRelay(relay);
 
   function fetchProfileFromRelay(pubkey) {
     return new Promise(function(resolve, reject) {
