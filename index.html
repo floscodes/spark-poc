@@ -12,7 +12,8 @@
   * { box-sizing: border-box; }
   body { font-family: monospace; font-size: 15px; max-width: 1160px; margin: 40px auto; padding: 0 24px; background: #0d0d0d; color: #e0e0e0; }
   .layout { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); gap: 28px; align-items: start; }
-  .col-docs { position: sticky; top: 24px; }
+  .col-main { min-width: 0; }
+  .col-docs { position: sticky; top: 24px; min-width: 0; }
   .danger-box { border: 2px solid #ef4444; background: #1a0000; border-radius: 6px; padding: 14px 18px; margin-bottom: 16px; }
   .danger-box strong { color: #ef4444; }
   .danger-box p { color: #fca5a5; font-size: 0.93em; margin: 5px 0; }
@@ -53,7 +54,7 @@
   .warning-box { border-left: 3px solid #f59e0b; padding: 12px 18px; margin: 14px 0; background: #1a1500; border-radius: 0 6px 6px 0; }
   .warning-box p { margin: 7px 0; color: #888; font-size: 0.93em; }
   .warning-box strong { color: #f59e0b; }
-  pre.json-view { background: #0a0a0a; border: 1px solid #222; border-radius: 6px; padding: 16px; font-size: 0.82em; color: #7dd3fc; overflow-x: auto; margin: 10px 0 0 0; white-space: pre; line-height: 1.5; }
+  pre.json-view { background: #0a0a0a; border: 1px solid #222; border-radius: 6px; padding: 16px; font-size: 0.82em; color: #7dd3fc; overflow: auto; max-height: 200px; margin: 10px 0 0 0; white-space: pre; line-height: 1.5; }
   .badge {
     display: inline-block; border-radius: 3px; padding: 2px 8px;
     font-size: 0.78em; font-weight: bold; margin-left: 6px; vertical-align: middle;
@@ -78,12 +79,14 @@
     body { margin: 12px auto; padding: 0 14px; font-size: 14px; }
     h1 { font-size: 1.2em; }
     .card { padding: 16px; }
+    pre.json-view { max-height: 120px; }
     input[type=text] { width: 100%; }
     .btn-group { flex-direction: column; }
     .btn-group button { width: 100%; }
     .amount-row input { width: 100%; }
     .amount-row { flex-direction: column; align-items: flex-start; }
-    .asset-btn { flex: 1 1 calc(50% - 8px); text-align: center; }
+    .asset-btn { flex: 1 1 100%; text-align: left; margin: 3px 0; }
+    #asset-buttons { flex-direction: column; }
   }
 </style>
 </head>
@@ -298,14 +301,14 @@
         {
           asset: 'xtm',
           chain: 'tari:mainnet',
-          address: 't14gFDKNwFvPGEwt2VJpuFKH9RPfXzRPuuHiYK7QLQH4WMJ',
+          address: '12K2JXM654xRpN3bVQfwGhTmKzAe8YuDcS7jLqB9mXvH2nW',
           deeplink_template: 'tari://payments/send?tariAddress={address}&amount={amount}'
         },
         {
-          asset: 'slush',
+          asset: 'sui',
           chain: 'sui:mainnet',
           address: '0x4a22fCDE9775fCB23dAC7Ae9c6C4E5DC2F4B8cA1',
-          deeplink_template: 'sui://transfer?asset=slush&to={address}&amount={amount}'
+          deeplink_template: 'sui://transfer?asset=sui&to={address}&amount={amount}'
         },
         {
           asset: 'eth',
@@ -328,19 +331,22 @@
     var wallets = meta.wallets || [];
 
     // ── Kind 0 JSON display ──────────────────────────────────────────────────
-    var contentObj = Object.assign({}, meta);
+    // content is a JSON-serialised string in the actual NIP-01 event.
+    // We display it as an expanded object here for readability.
     var jsonEvent = {
       kind:       0,
       pubkey:     pubkey,
-      content:    JSON.stringify(contentObj, null, 2),
+      content:    Object.assign({}, meta),   // expanded — real event has JSON.stringify(content)
       tags:       [],
       created_at: isDemo ? '(from relay)' : Math.floor(Date.now() / 1000),
       id:         isDemo ? '(from relay)' : '(signed by relay)',
       sig:        isDemo ? '(from relay)' : '(signed by relay)'
     };
     var jsonLabel = isDemo
-      ? '<small style="color:#555;">Demo profile — this is how the Kind&nbsp;0 event would look on the relay:</small>'
-      : '<small style="color:#555;">Kind&nbsp;0 event from relay:</small>';
+      ? '<small style="color:#555;">Demo profile — Kind&nbsp;0 event structure ' +
+        '(<code>content</code> is a JSON string in the real event, shown expanded here for readability):</small>'
+      : '<small style="color:#555;">Kind&nbsp;0 event from relay ' +
+        '(<code>content</code> shown expanded):</small>';
     document.getElementById('profile-json').innerHTML =
       '<hr>' + jsonLabel +
       '<pre class="json-view">' + escHtml(JSON.stringify(jsonEvent, null, 2)) + '</pre>';
