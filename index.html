@@ -1,217 +1,557 @@
 <!DOCTYPE html>
 <html>
 <head>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Nostr Spark / Native Asset Payment PoC</title>
 <script src="https://supertestnet.github.io/bitcoin-chess/js/bitcoinjs-lib.js"></script>
 <script src="https://bundle.run/bip39@3.0.4"></script>
 <script src="https://bundle.run/bip32@2.0.6"></script>
 <script src="https://bundle.run/buffer@6.0.3"></script>
 <script src="https://bundle.run/noble-secp256k1@1.2.14"></script>
-<script src="https://bundle.run/browserify-cipher@1.0.1"></script>
-<script>
-        function computeRawPrivkey( node ) {
-                return bitcoinjs.ECPair.fromPrivateKey( node.privateKey, { network: bitcoinjs.networks.mainnet } );
-        }
-</script>
-<script>
-        function getPrivkeyHex( backupwords ) {
-                var seed = bip39.mnemonicToSeedSync( backupwords );
-                var node = bip32.fromSeed( seed );
-                var path = "m/44'/1237'/0'/0/0";
-                var root = node;
-                var child = root.derivePath( path );
-                return computeRawPrivkey( child );
-        }
-</script>
-<script>
-        function toHexString(byteArray) {
-                return Array.from(byteArray, function(byte) {
-                        return ('0' + (byte & 0xFF).toString(16)).slice(-2);
-                }).join('');
-        }
-</script>
-<script>
-        var backupwords = "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon";
-        document.write( "your backup words are " + backupwords + "<br><br>" );
-        var privKey = getPrivkeyHex( backupwords );
-        privKey = privKey.__D.toString( 'hex' );
-        var pubKey = nobleSecp256k1.getPublicKey( privKey, true );
-        //be aware that not all valid bitcoin pubkeys are valid nostr pubkeys. Valid bitcoin pubkeys include uncompressed pubkeys (that start with 04), compressed pubkeys whose y coordinate is positive (that start with 02), and compressed pubkeys whose y coordinate is negative (that start with 03).
-        //Only the ones that start with 02 are valid for nostr, which then allows us to chop off the 02 when storing the pubkey.
-        //So if you change this code to generate random pubkeys, be sure to only use ones that have an 02 at the beginning.
-        //The pubkeyMinus2 variable is the pubkey created a moment ago but without the 02 at the beginning.
-      	var pubKeyMinus2 = pubKey.substring( 2 );
-        document.write( "your public key is " + pubKeyMinus2 + "<br><br>" );
-</script>
+<style>
+  * { box-sizing: border-box; }
+  body { font-family: monospace; max-width: 720px; margin: 40px auto; padding: 0 20px; background: #0d0d0d; color: #e0e0e0; }
+  h1 { color: #a855f7; margin-bottom: 4px; }
+  h2 { color: #7c3aed; margin: 0 0 12px 0; font-size: 1em; text-transform: uppercase; letter-spacing: 1px; }
+  p { color: #888; font-size: 0.9em; }
+  code { background: #1f1f1f; padding: 2px 6px; border-radius: 3px; font-size: 0.85em; word-break: break-all; }
+  input[type=text], input[type=number] {
+    background: #1a1a1a; color: #e0e0e0; border: 1px solid #333;
+    padding: 7px 10px; border-radius: 4px; font-family: monospace; font-size: 0.9em;
+  }
+  input[type=text]:focus, input[type=number]:focus { outline: none; border-color: #7c3aed; }
+  button {
+    background: #7c3aed; color: white; border: none;
+    padding: 8px 16px; border-radius: 4px; cursor: pointer;
+    font-family: monospace; font-size: 0.9em; transition: background 0.15s;
+  }
+  button:hover { background: #a855f7; }
+  button.secondary { background: #1f1f1f; border: 1px solid #333; color: #aaa; }
+  button.secondary:hover { background: #2a2a2a; color: #e0e0e0; }
+  .card { background: #111; border: 1px solid #222; border-radius: 8px; padding: 20px; margin: 16px 0; }
+  .asset-btn {
+    background: #1a1a1a; border: 2px solid #333; color: #ccc;
+    padding: 8px 18px; margin: 4px; border-radius: 6px; font-size: 0.9em; font-weight: bold;
+  }
+  .asset-btn:hover { border-color: #7c3aed; color: #e0e0e0; }
+  .asset-btn.selected { border-color: #a855f7; background: #2d1b69; color: #fff; }
+  .deeplink-box {
+    background: #1a1a1a; border: 1px solid #333; border-radius: 4px;
+    padding: 10px 14px; font-size: 0.82em; color: #a855f7;
+    word-break: break-all; margin: 8px 0;
+  }
+  .log-line { color: #555; font-size: 0.8em; margin: 2px 0; }
+  .log-line span { color: #7c3aed; }
+  .badge {
+    display: inline-block; border-radius: 3px; padding: 1px 7px;
+    font-size: 0.75em; font-weight: bold; margin-left: 6px; vertical-align: middle;
+  }
+  .badge-ext  { background: #1a3a1a; border: 1px solid #2d6a2d; color: #4ade80; }
+  .badge-link { background: #1a1a3a; border: 1px solid #2d2d6a; color: #818cf8; }
+  hr { border: none; border-top: 1px solid #222; margin: 16px 0; }
+  a { color: #a855f7; }
+  .btn-group { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 4px; }
+  .btn-group button { margin: 0; }
+  #asset-buttons { display: flex; flex-wrap: wrap; }
+  .amount-row { display: flex; align-items: center; gap: 10px; margin-top: 6px; flex-wrap: wrap; }
+  .amount-row input { width: 160px; }
+  .spark-btn { font-size: 1em; padding: 10px 24px; width: 100%; margin-top: 4px; }
+
+  @media (max-width: 600px) {
+    body { margin: 12px auto; padding: 0 12px; }
+    h1 { font-size: 1.15em; }
+    .card { padding: 14px; }
+    input[type=text] { width: 100%; }
+    .btn-group { flex-direction: column; }
+    .btn-group button { width: 100%; }
+    .amount-row input { width: 100%; }
+    .amount-row { flex-direction: column; align-items: flex-start; }
+    .asset-btn { flex: 1 1 calc(50% - 8px); text-align: center; }
+  }
+</style>
 </head>
 <body>
+
+<h1>🔥 Nostr Spark / Native Asset Payment PoC</h1>
+<p>
+  Proof of concept for a proposed NIP: metadata-driven native asset payments ("Sparks").
+  Unlike classic Zaps (Kind&nbsp;9734/9735, Lightning-only, in-app), a Spark opens
+  the user's native wallet — either a <strong>browser extension</strong> on desktop
+  (via injected JS API) or a <strong>native wallet app</strong> on mobile (via deep link).
+  The client publishes a stripped-down Kind&nbsp;<strong>9736</strong> Spark Request
+  to the relay. Kind&nbsp;9737 is reserved for the receipt.
+</p>
+
+<!-- Sender -->
+<div class="card">
+  <h2>Your Sender Identity</h2>
+  <div id="sender-info">Generating ephemeral keypair…</div>
+</div>
+
+<!-- Recipient lookup -->
+<div class="card">
+  <h2>Recipient Profile</h2>
+  <p>
+    Enter a hex pubkey to fetch their Kind&nbsp;0 from the relay, or load the
+    built-in demo profile.
+  </p>
+  <input type="text" id="recipient-pubkey"
+    placeholder="hex pubkey of recipient"
+    style="width:100%; max-width:520px;" />
+  <div class="btn-group" style="margin-top:12px;">
+    <button onclick="fetchProfile()">Fetch from Relay</button>
+    <button class="secondary" onclick="loadDemoProfile()">Load Demo Profile</button>
+  </div>
+  <div id="profile-status" style="margin-top:10px; font-size:0.85em;"></div>
+</div>
+
+<!-- Spark UI (hidden until profile loaded) -->
+<div class="card" id="spark-section" style="display:none;">
+  <h2>Spark / Send</h2>
+
+  <div id="profile-display" style="margin-bottom:14px;"></div>
+
+  <strong>Select Asset:</strong>
+  <div id="asset-buttons" style="margin: 8px 0 14px 0;"></div>
+
+  <strong>Amount:</strong>
+  <div class="amount-row">
+    <input type="number" id="spark-amount" placeholder="e.g. 0.001" min="0" step="any" />
+    <span id="amount-unit" style="color:#555; font-size:0.9em;"></span>
+  </div>
+  <br>
+  <button onclick="doSpark()" class="spark-btn">🔥 Spark / Send</button>
+
+  <div id="spark-result" style="margin-top:18px;"></div>
+</div>
+
+<!-- Log -->
+<div class="card">
+  <h2>Log</h2>
+  <div id="log"><span class="log-line" style="color:#333;">—</span></div>
+</div>
+
 <script>
-        function normalizeRelayURL(e){let[t,...r]=e.trim().split("?");return"http"===t.slice(0,4)&&(t="ws"+t.slice(4)),"ws"!==t.slice(0,2)&&(t="wss://"+t),t.length&&"/"===t[t.length-1]&&(t=t.slice(0,-1)),[t,...r].join("?")}
-        var relay = "wss://nos.lol";
-        relay = normalizeRelayURL( relay );
-        var socket = new WebSocket( relay );
+  // ── Key generation ───────────────────────────────────────────────────────────
+  function computeRawPrivkey(node) {
+    return bitcoinjs.ECPair.fromPrivateKey(node.privateKey, { network: bitcoinjs.networks.mainnet });
+  }
+  function getPrivkeyHex(words) {
+    var seed = bip39.mnemonicToSeedSync(words);
+    var child = bip32.fromSeed(seed).derivePath("m/44'/1237'/0'/0/0");
+    return computeRawPrivkey(child);
+  }
 
-        function subscribe( pubkey ) {
-          var filter = {
-                  "authors": [
-                          pubkey
-                  ]
-          };
-          var subscription = [ "REQ", "my-sub", filter ];
-          subscription = JSON.stringify( subscription );
-          sessionStorage.subscription = subscription;
-          socket.send( sessionStorage.subscription );
+  var mnemonic     = bip39.generateMnemonic();
+  var privKey      = getPrivkeyHex(mnemonic).__D.toString('hex');
+  var senderPubkey = nobleSecp256k1.getPublicKey(privKey, true).substring(2);
+
+  document.getElementById('sender-info').innerHTML =
+    'Pubkey: <code>' + senderPubkey + '</code>' +
+    '<br><small style="color:#555;">Ephemeral key — not stored anywhere.</small>';
+
+  // ── Wallet discovery (fires immediately so wallets have time to register) ───
+  // EIP-6963: any EVM wallet extension announces itself via this event pair.
+  var eip6963Providers = [];
+  window.addEventListener('eip6963:announceProvider', function(event) {
+    var dup = eip6963Providers.find(function(p) { return p.info.uuid === event.detail.info.uuid; });
+    if (!dup) eip6963Providers.push(event.detail);
+    log('EIP-6963: ' + event.detail.info.name + ' detected');
+  });
+  window.dispatchEvent(new Event('eip6963:requestProvider'));
+
+  // Wallet Standard (sui:, solana:, …): compliant wallets call
+  // event.detail.register(wallet) in response to the app-ready event.
+  // Firing a plain Event() without a detail means event.detail is null —
+  // wallets like Nightly silently skip, so standardWallets stays empty.
+  // Fix: fire a CustomEvent with { register: fn } as the detail.
+  var standardWallets = [];
+  function onStandardWallet(wallet) {
+    if (wallet && wallet.name && !standardWallets.find(function(x) { return x.name === wallet.name; })) {
+      standardWallets.push(wallet);
+      log('Wallet Standard: ' + wallet.name + ' (' + (wallet.chains || []).join(', ') + ')');
+    }
+  }
+  // Catch wallets that fire register-wallet themselves (injected after app-ready)
+  window.addEventListener('wallet-standard:register-wallet', function(event) {
+    if (event.detail && typeof event.detail.register === 'function') {
+      event.detail.register(onStandardWallet);
+    } else if (event.detail && event.detail.name) {
+      onStandardWallet(event.detail); // some wallets pass the wallet object directly
+    }
+  });
+  window.dispatchEvent(new CustomEvent('wallet-standard:app-ready', {
+    detail: { register: onStandardWallet }
+  }));
+
+  // ── Relay ────────────────────────────────────────────────────────────────────
+  var relay  = 'wss://nos.lol';
+  var socket = new WebSocket(relay);
+  var pendingProfileResolve = null;
+  var pendingProfileTimer   = null;
+
+  socket.addEventListener('open', function() {
+    log('Connected to relay: ' + relay);
+  });
+
+  socket.addEventListener('message', function(evt) {
+    var msg = JSON.parse(evt.data);
+    if (msg[0] === 'EVENT' && msg[2] && msg[2].kind === 0 && pendingProfileResolve) {
+      clearTimeout(pendingProfileTimer);
+      var resolve = pendingProfileResolve;
+      pendingProfileResolve = null;
+      socket.send(JSON.stringify(['CLOSE', 'profile-sub']));
+      resolve(msg[2]);
+    }
+    if (msg[0] === 'OK')     log('Relay ACK — event accepted: ' + msg[2]);
+    if (msg[0] === 'NOTICE') log('Relay notice: ' + msg[1]);
+  });
+
+  function fetchProfileFromRelay(pubkey) {
+    return new Promise(function(resolve, reject) {
+      pendingProfileResolve = resolve;
+      socket.send(JSON.stringify(['REQ', 'profile-sub', { kinds: [0], authors: [pubkey], limit: 1 }]));
+      pendingProfileTimer = setTimeout(function() {
+        if (pendingProfileResolve) {
+          pendingProfileResolve = null;
+          reject(new Error('Timeout — no Kind 0 event found within 5 s.'));
         }
+      }, 5000);
+    });
+  }
 
-        socket.addEventListener( 'open', function( event ) {
-                document.body.innerHTML += "connected to " + relay + "<br><br>";
-                document.body.innerHTML += `try using these functions: <button onclick="subscribe( pubKeyMinus2 )">Subscribe to yourself</button> and <input type="text" id="note input" placeholder="enter a public note here" /><button onclick="makeNote( document.getElementById( 'note input' ).value )">Make public note</button><br><br>`;
-                document.body.innerHTML += `also this one: <input type="text" id="subscribable pubkey" placeholder="enter a pubkey you want to subscribe to" style="width: 100%; max-width: 300px;" /><button onclick="subscribe( document.getElementById( 'subscribable pubkey' ).value )">Subscribe to someone else</button><br><br>`;
-                document.body.innerHTML += `and this one: <input type="text" id="private note" placeholder="enter a private note here" /> <input type="text" id="recipient pubkey" placeholder="enter a pubkey to send a private message to" style="width: 100%; max-width: 300px;" /><button onclick="makePrivateNote( document.getElementById( 'private note' ).value, document.getElementById( 'recipient pubkey' ).value )">Make private note</button><br><br>`;
+  // ── Profile state ────────────────────────────────────────────────────────────
+  var currentRecipient = null;
+  var selectedWallet   = null;
+
+  function fetchProfile() {
+    var pubkey = document.getElementById('recipient-pubkey').value.trim();
+    if (!pubkey || pubkey.length !== 64) { alert('Please enter a valid 64-character hex pubkey.'); return; }
+    document.getElementById('profile-status').textContent = 'Fetching Kind 0 from relay…';
+    fetchProfileFromRelay(pubkey)
+      .then(function(event) {
+        handleProfile(pubkey, JSON.parse(event.content), false);
+        document.getElementById('profile-status').innerHTML =
+          '<span style="color:#10b981;">✓ Profile loaded from relay.</span>';
+      })
+      .catch(function(err) {
+        document.getElementById('profile-status').innerHTML =
+          '<span style="color:#f59e0b;">✗ ' + escHtml(err.message) + '</span>';
+        log('Profile fetch failed: ' + err.message);
+      });
+  }
+
+  // Demo profile with the proposed Kind 0 wallets schema.
+  // Each entry may include:
+  //   deeplink_template  — for mobile (native wallet app via OS deep link)
+  //   extension_api      — optional NIP hint; the client auto-detects via EIP-6963 /
+  //                        Wallet Standard and does not rely on this field
+  function loadDemoProfile() {
+    var demoPubkey = 'a04c4581e1ff8c9fc36e4f4e2d72bd55b41d48fa04b3434c6fce8c8ecfcb5c1d';
+    var demoMeta = {
+      name: 'Demo User',
+      about: 'Nostr & Crypto Developer',
+      // chain follows CAIP-2 (eip155:*) or Wallet Standard identifiers (sui:*, bitcoin:*, …).
+      // The client uses chain — not asset — to detect the right wallet extension.
+      wallets: [
+        {
+          asset: 'btc',
+          chain: 'bitcoin:mainnet',
+          address: 'bc1qxy2kgdygjrsqtzq2n0yrf2493p83kkfjhx0wlh',
+          deeplink_template: 'bitcoin:{address}?amount={amount}'
+        },
+        {
+          asset: 'xtm',
+          chain: 'tari:mainnet',
+          address: 't14gFDKNwFvPGEwt2VJpuFKH9RPfXzRPuuHiYK7QLQH4WMJ',
+          deeplink_template: 'tari://payments/send?tariAddress={address}&amount={amount}'
+        },
+        {
+          asset: 'slush',
+          chain: 'sui:mainnet',
+          address: '0x4a22fCDE9775fCB23dAC7Ae9c6C4E5DC2F4B8cA1',
+          deeplink_template: 'sui://transfer?asset=slush&to={address}&amount={amount}'
+        },
+        {
+          asset: 'eth',
+          chain: 'eip155:1',
+          address: '0x71C7656EC7ab88b098defB751B7401B5f6d8976F',
+          deeplink_template: 'ethereum:{address}?value={amount}'
+        }
+      ]
+    };
+    document.getElementById('recipient-pubkey').value = demoPubkey;
+    handleProfile(demoPubkey, demoMeta, true);
+    document.getElementById('profile-status').innerHTML =
+      '<span style="color:#10b981;">✓ Demo profile loaded (no relay needed).</span>';
+  }
+
+  function handleProfile(pubkey, meta, isDemo) {
+    currentRecipient = { pubkey: pubkey, meta: meta };
+    selectedWallet   = null;
+
+    var wallets = meta.wallets || [];
+
+    document.getElementById('profile-display').innerHTML =
+      '<strong style="color:#e0e0e0;">' + escHtml(meta.name || 'Unknown') + '</strong>' +
+      (meta.about ? ' <span style="color:#888;">— ' + escHtml(meta.about) + '</span>' : '') +
+      '<br><small style="color:#444;">pubkey: ' + pubkey.substring(0, 20) + '…</small>' +
+      (isDemo ? ' <span style="color:#555; font-size:0.8em;">[demo]</span>' : '');
+
+    var btnDiv = document.getElementById('asset-buttons');
+    btnDiv.innerHTML = '';
+
+    if (wallets.length === 0) {
+      btnDiv.innerHTML = '<em style="color:#555;">No <code>wallets</code> array in this profile.</em>';
+    } else {
+      wallets.forEach(function(w) {
+        var detected = detectWallet(w.chain);
+        var hasExt   = !!detected;
+        var hasLink  = !!w.deeplink_template;
+
+        var btn = document.createElement('button');
+        btn.className = 'asset-btn';
+
+        var badges = '';
+        if (hasExt)  badges += '<span class="badge badge-ext" title="' + escHtml(detected.name) + ' detected (window.' + escHtml(detected.path) + ')">' + escHtml(detected.name) + '</span>';
+        if (hasLink) badges += '<span class="badge badge-link" title="Deep link available (mobile)">deep link</span>';
+
+        btn.innerHTML = w.asset.toUpperCase() + badges;
+        btn.onclick = function() {
+          selectedWallet = w;
+          document.querySelectorAll('.asset-btn').forEach(function(b) { b.classList.remove('selected'); });
+          btn.classList.add('selected');
+          document.getElementById('amount-unit').textContent = w.asset.toUpperCase();
+          document.getElementById('spark-result').innerHTML = '';
+          log('Asset selected: ' + w.asset +
+            (hasExt  ? ' | extension: ' + detected.name + ' (window.' + detected.path + ')' : '') +
+            (hasLink ? ' | deep link available' : ''));
+        };
+        btnDiv.appendChild(btn);
+      });
+    }
+
+    document.getElementById('spark-section').style.display = 'block';
+    document.getElementById('spark-result').innerHTML = '';
+    log('Profile loaded — ' + wallets.length + ' wallet(s) available.');
+  }
+
+  // Capability-based fallback: scans window for any object implementing a
+  // given set of methods. Detects by interface, not by name.
+  function findByCapability(methods) {
+    var keys = Object.keys(window);
+    for (var i = 0; i < keys.length; i++) {
+      try {
+        var obj = window[keys[i]];
+        if (obj && typeof obj === 'object' && !Array.isArray(obj)) {
+          if (methods.every(function(m) { return typeof obj[m] === 'function'; })) {
+            return obj;
+          }
+        }
+      } catch(e) {}
+    }
+    return null;
+  }
+
+  // Known capability signatures per chain prefix.
+  // These are protocol-level interface definitions, not wallet names.
+  var CHAIN_CAPABILITIES = {
+    'sui:':     ['connect', 'signAndExecuteTransactionBlock'],
+    'solana:':  ['connect', 'signAndSendTransaction'],
+  };
+
+  // Returns { name, api, standard, chain } for the best available wallet,
+  // or null. Driven entirely by the chain identifier from the wallet profile —
+  // no hardcoded asset names.
+  function detectWallet(chain) {
+    if (!chain) return null;
+    var prefix = chain.split(':')[0] + ':';
+
+    // ── EVM (CAIP-2: eip155:*) ───────────────────────────────────────────────
+    if (prefix === 'eip155:') {
+      if (eip6963Providers.length > 0) {
+        var p = eip6963Providers[0];
+        return { name: p.info.name, api: p.provider, standard: 'eip-6963', chain: chain };
+      }
+      if (window.ethereum) return { name: 'EVM Wallet', api: window.ethereum, standard: 'eip-1193', chain: chain };
+      return null;
+    }
+
+    // ── Wallet Standard (sui:*, solana:*, bitcoin:*, …) ──────────────────────
+    var wsW = standardWallets.find(function(w) {
+      return w.chains && w.chains.some(function(c) { return c.startsWith(prefix); });
+    });
+    if (wsW) return { name: wsW.name, api: wsW, standard: 'wallet-standard', chain: chain };
+
+    // ── Capability scan fallback (for wallets with broken Wallet Standard) ───
+    var caps = CHAIN_CAPABILITIES[prefix];
+    if (caps) {
+      var cap = findByCapability(caps);
+      if (cap) return { name: 'Wallet', api: cap, standard: 'legacy', chain: chain };
+    }
+
+    return null;
+  }
+
+  // ── Trigger: browser extension (desktop) ─────────────────────────────────────
+  function triggerExtension(detected, wallet, amount, resultDiv) {
+    var chain  = wallet.chain || '';
+    var prefix = chain.split(':')[0] + ':';
+    var api    = detected.api;
+
+    log('Using ' + detected.name + ' (' + detected.standard + ') for chain ' + chain);
+
+    // ── EVM: full send flow via EIP-1193 ─────────────────────────────────────
+    if (prefix === 'eip155:' && api.request) {
+      api.request({ method: 'eth_requestAccounts' })
+        .then(function(accounts) {
+          var valueHex = '0x' + BigInt(Math.round(parseFloat(amount) * 1e18)).toString(16);
+          return api.request({
+            method: 'eth_sendTransaction',
+            params: [{ from: accounts[0], to: wallet.address, value: valueHex }]
+          });
+        })
+        .then(function(txHash) {
+          log('EVM tx submitted: ' + txHash);
+          resultDiv.innerHTML +=
+            '<br><span style="color:#4ade80;">✓ Transaction submitted.</span>' +
+            '<br><small style="color:#555;">Tx: <code>' + escHtml(txHash) + '</code></small>';
+        })
+        .catch(function(err) {
+          var isNoFunds = err.message && err.message.toLowerCase().includes('outoffunds');
+          log('EIP-1193: ' + (isNoFunds ? 'insufficient funds (expected in demo)' : err.message));
+          resultDiv.innerHTML += isNoFunds
+            ? '<br><span style="color:#4ade80;">✓ Wallet opened and transaction built correctly.' +
+              '<br><small style="color:#555;">Rejected by RPC: insufficient funds — expected in a demo with an empty wallet.</small></span>'
+            : '<br><span style="color:#f59e0b;">Wallet error: ' + escHtml(err.message) + '</span>';
         });
+      return;
+    }
 
-        // Listen for messages
-        socket.addEventListener( 'message', function( event ) {
-                var event = JSON.parse( event.data );
-                if ( !event[ 2 ] || !event[ 2 ].kind ) return;
-                if ( event[ 2 ].kind == 4 ) {
-                        var i; for ( i=0; i<event[ 2 ].tags.length; i++ ) {
-                                        if ( event[ 2 ].tags[ i ] && event[ 2 ].tags[ i ][ 1 ] ) {
-                                                        var recipient = event[ 2 ].tags[ i ][ 1 ];
-                                                        if ( recipient == pubKeyMinus2 ) {
-                                                                        document.body.innerHTML += decrypt( privKey, event[ 2 ].pubkey, event[ 2 ].content ) + " (sent privately by " + event[ 2 ].pubkey + ")<br><br>";
-                                                        } else if ( event[ 2 ].pubkey == pubKeyMinus2 ) {
-                                                                        document.body.innerHTML += decrypt( privKey, recipient, event[ 2 ].content ) + " (sent privately by " + event[ 2 ].pubkey + ")<br><br>";
-                                                        }
-                                        }
-                        }
-                } else if ( event[ 2 ].kind == 1 ) {
-                        document.body.innerHTML += event[ 2 ].content + " (sent publicly by " + event[ 2 ].pubkey + ")<br><br>";
-                }
-        });
-</script>
-<script>
-        function makeNote( note ) {
-                console.log( "note: '" + note + "'" );
-                var now = Math.floor( ( new Date().getTime() ) / 1000 );
-                console.log( now );
-                var newevent = [
-                        0,
-                        pubKeyMinus2,
-                        now,
-                        1,
-                        [],
-                        note
-                ];
-                var message = JSON.stringify( newevent );
-                console.log( "message: '" + message + "'" );
-                var msghash = bitcoinjs.crypto.sha256( message ).toString( 'hex' );
-                console.log( "msghash: '" + msghash + "'" );
-                nobleSecp256k1.schnorr.sign( msghash, privKey ).then( 
-                        value => { 
-                                sig = value;
-                                console.log( "the sig is:", sig );
-                                nobleSecp256k1.schnorr.verify( 
-                                        sig,
-                                        msghash,
-                                        pubKeyMinus2
-                                ).then(
-                                        value => { 
-                                                console.log( "is the signature valid for the above pubkey over the message 'test'?", value );
-                                                if ( value ) {
-                                                        var fullevent = {
-                                                                "id": msghash,
-                                                                "pubkey": pubKeyMinus2,
-                                                                "created_at": now,
-                                                                "kind": 1,
-                                                                "tags": [],
-                                                                "content": note,
-                                                                "sig": sig
-                                                        }
-                                                        var sendable = [ "EVENT", fullevent ];
-                                                        sessionStorage.sendable = JSON.stringify( sendable );
-                                                        socket.send( '["EVENT",' + JSON.stringify( JSON.parse( sessionStorage.sendable )[ 1 ] ) + ']' );
-                                                 }
-                                        }
-                               );
-                        }
-                );
-        }
-        function makePrivateNote( note, recipientpubkey ) {
-                console.log( "note: '" + note + "'" );
-                var now = Math.floor( ( new Date().getTime() ) / 1000 );
-                console.log( now );
-                var privatenote = encrypt( privKey, recipientpubkey, note );
-                var newevent = [
-                        0,
-                        pubKeyMinus2,
-                        now,
-                        4,
-                        [['p', recipientpubkey]],
-                        privatenote
-                ];
-                var message = JSON.stringify( newevent );
-                console.log( "message: '" + message + "'" );
-                var msghash = bitcoinjs.crypto.sha256( message ).toString( 'hex' );
-                console.log( "msghash: '" + msghash + "'" );
-                nobleSecp256k1.schnorr.sign( msghash, privKey ).then(
-                        value => {
-                                sig = value;
-                                console.log( "the sig is:", sig );
-                                nobleSecp256k1.schnorr.verify(
-                                        sig,
-                                        msghash,
-                                        pubKeyMinus2
-                                ).then(
-                                        value => {
-                                                console.log( "is the signature valid for the above pubkey over the message 'test'?", value );
-                                                if ( value ) {
-                                                        var fullevent = {
-                                                                "id": msghash,
-                                                                "pubkey": pubKeyMinus2,
-                                                                "created_at": now,
-                                                                "kind": 4,
-                                                                "tags": [['p', recipientpubkey]],
-                                                                "content": privatenote,
-                                                                "sig": sig
-                                                        }
-                                                        var sendable = [ "EVENT", fullevent ];
-                                                        sessionStorage.sendable = JSON.stringify( sendable );
-                                                        socket.send( '["EVENT",' + JSON.stringify( JSON.parse( sessionStorage.sendable )[ 1 ] ) + ']' );
-                                                 }
-                                        }
-                               );
-                        }
-                );
-        }
-        function encrypt( privkey, pubkey, text ) {
-          var key = nobleSecp256k1.getSharedSecret( privkey, '02' + pubkey, true ).substring( 2 );
+    // ── All other chains: connect via Wallet Standard or legacy api.connect() ─
+    var connectFeature = api.features && api.features['standard:connect'];
+    var connectPromise = connectFeature
+      ? connectFeature.connect({ silent: false })
+      : (typeof api.connect === 'function' ? api.connect() : null);
 
-          var iv = window.crypto.getRandomValues( new Uint8Array(16) );
-          var cipher = browserifyCipher.createCipheriv(
-            'aes-256-cbc',
-            buffer.Buffer.from( key, 'hex' ),
-            iv
-          );
-          var encryptedMessage = cipher.update( text, "utf8", "base64" );
-          emsg = encryptedMessage + cipher.final( "base64" );
+    if (!connectPromise) {
+      resultDiv.innerHTML += '<br><span style="color:#f59e0b;">No connect method found on detected wallet.</span>';
+      return;
+    }
 
-          return emsg + "?iv=" + buffer.Buffer.from( iv.buffer ).toString( "base64");
-        }
+    connectPromise
+      .then(function(result) {
+        var accounts = result && result.accounts ? result.accounts : (Array.isArray(result) ? result : []);
+        var addr = accounts[0] ? (accounts[0].address || accounts[0]) : '?';
+        log(detected.name + ' connected: ' + addr);
+        resultDiv.innerHTML +=
+          '<br><span style="color:#4ade80;">✓ ' + escHtml(detected.name) + ' opened.</span>' +
+          '<br><small style="color:#555;">Address: <code>' + escHtml(String(addr)) + '</code></small>' +
+          '<br><small style="color:#555;">Sending ' + escHtml(amount) + ' ' +
+          escHtml(wallet.asset.toUpperCase()) + ' to <code>' +
+          escHtml(wallet.address.substring(0, 20)) + '…</code> — ' +
+          'chain-specific transaction signing goes here.</small>';
+      })
+      .catch(function(err) {
+        log(detected.name + ' connect error: ' + err.message);
+        resultDiv.innerHTML += '<br><span style="color:#f59e0b;">Wallet error: ' + escHtml(err.message) + '</span>';
+      });
+  }
 
-        function decrypt( privkey, pubkey, ciphertext ) {
-          var [ emsg, iv ] = ciphertext.split( "?iv=" );
-          var key = nobleSecp256k1.getSharedSecret( privkey, '02' + pubkey, true ).substring( 2 );
+  // ── Trigger: deep link (mobile) ──────────────────────────────────────────────
+  function triggerDeepLink(wallet, amount, resultDiv) {
+    var deepLink = wallet.deeplink_template
+      .replace('{address}', wallet.address)
+      .replace('{amount}', amount);
 
-          var decipher = browserifyCipher.createDecipheriv(
-            'aes-256-cbc',
-            buffer.Buffer.from( key, "hex" ),
-            buffer.Buffer.from( iv, "base64" )
-          );
-          var decryptedMessage = decipher.update( emsg, "base64" );
-          dmsg = decryptedMessage + decipher.final( "utf8" );
+    log('No extension detected — triggering deep link: ' + deepLink);
+    resultDiv.innerHTML +=
+      '<br><strong>Deep Link:</strong>' +
+      '<div class="deeplink-box">' + escHtml(deepLink) + '</div>' +
+      '<small style="color:#444;">Opening wallet app…</small>';
 
-          return dmsg;
-        }
+    window.location.href = deepLink;
+  }
+
+  // ── Main Spark action ────────────────────────────────────────────────────────
+  function doSpark() {
+    if (!currentRecipient) { alert('Load a recipient profile first.'); return; }
+    if (!selectedWallet)   { alert('Select an asset first.'); return; }
+
+    var amount = document.getElementById('spark-amount').value.trim();
+    if (!amount || isNaN(amount) || Number(amount) <= 0) { alert('Enter a valid positive amount.'); return; }
+
+    var w         = selectedWallet;
+    var resultDiv = document.getElementById('spark-result');
+    var detected  = detectWallet(w.chain);
+
+    resultDiv.innerHTML =
+      '<hr>' +
+      '<strong>Kind 9736 Spark Request sent to relay.</strong>' +
+      '<br><small style="color:#555;">Tags: ' +
+      '<code>["p", "' + currentRecipient.pubkey.substring(0, 12) + '…"]</code> ' +
+      '<code>["asset", "' + escHtml(w.asset) + '", "' + escHtml(amount) + '"]</code></small>';
+
+    // Publish Kind 9736 Spark Request regardless of payment path
+    publishSparkRequest(currentRecipient.pubkey, w.asset, amount, function(id) {
+      log('Kind 9736 published — ID: ' + id.substring(0, 20) + '…');
+    });
+
+    // Prefer extension on desktop, fall back to deep link on mobile
+    if (detected) {
+      resultDiv.innerHTML += '<br><span style="color:#4ade80;">Extension detected: ' + escHtml(detected.name) + ' → using extension API.</span>';
+      triggerExtension(detected, w, amount, resultDiv);
+    } else if (w.deeplink_template) {
+      resultDiv.innerHTML += '<br><span style="color:#818cf8;">No extension detected → using deep link (mobile).</span>';
+      triggerDeepLink(w, amount, resultDiv);
+    } else {
+      resultDiv.innerHTML += '<br><span style="color:#f59e0b;">No extension and no deep link template available for this asset.</span>';
+    }
+  }
+
+  // ── Kind 9736 Spark Request ──────────────────────────────────────────────────
+  // Kind 9736 = Spark Request (Native Asset Payment Request).
+  // Follows sequentially after 9734/9735 (Lightning Zap pair) — same payment
+  // family, distinct mechanism: opens native wallet (extension or app) instead
+  // of settling in-app over Lightning. Kind 9737 is reserved for the receipt.
+  function publishSparkRequest(recipientPubkey, asset, amount, onPublished) {
+    var now  = Math.floor(Date.now() / 1000);
+    var tags = [
+      ['p', recipientPubkey],
+      ['asset', asset, String(amount)]
+    ];
+    var serialized = JSON.stringify([0, senderPubkey, now, 9736, tags, '']);
+    var eventId    = bitcoinjs.crypto.sha256(serialized).toString('hex');
+
+    nobleSecp256k1.schnorr.sign(eventId, privKey).then(function(sig) {
+      nobleSecp256k1.schnorr.verify(sig, eventId, senderPubkey).then(function(valid) {
+        if (!valid) { log('Signature verification failed — event not sent.'); return; }
+        var fullEvent = {
+          id: eventId, pubkey: senderPubkey, created_at: now,
+          kind: 9736, tags: tags, content: '', sig: sig
+        };
+        socket.send('["EVENT",' + JSON.stringify(fullEvent) + ']');
+        onPublished(eventId);
+      });
+    });
+  }
+
+  // ── Helpers ──────────────────────────────────────────────────────────────────
+  function escHtml(str) {
+    return String(str)
+      .replace(/&/g, '&amp;').replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+  }
+
+  function log(msg) {
+    var logDiv = document.getElementById('log');
+    if (logDiv.querySelector('[style="color:#333;"]')) logDiv.innerHTML = '';
+    var line = document.createElement('div');
+    line.className = 'log-line';
+    var ts = new Date().toISOString().substring(11, 19);
+    line.innerHTML = '<span>' + ts + '</span> ' + escHtml(msg);
+    logDiv.appendChild(line);
+  }
 </script>
 </body>
 </html>
