@@ -216,7 +216,10 @@
     if (str[0] === '-') { neg = true; str = str.slice(1); }
     var parts = str.split('.');
     var whole = parts[0] || '0';
-    var frac  = (parts[1] || '').slice(0, decimals);
+    var frac  = parts[1] || '';
+    if (frac.length > decimals) {
+      throw new Error('Amount has more precision than ' + decimals + ' decimals: ' + amount);
+    }
     frac += '0'.repeat(decimals - frac.length);
     var result = BigInt(whole + frac || '0');
     return neg ? -result : result;
