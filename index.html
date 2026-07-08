@@ -195,18 +195,32 @@
 
 <script>
   // ── Key generation ───────────────────────────────────────────────────────────
-  function computeRawPrivkey(node) {
-    return bitcoinjs.ECPair.fromPrivateKey(node.privateKey, { network: bitcoinjs.networks.mainnet });
-  }
+  // NIP-06 derivation path; bip32's derived node already exposes privateKey as a Buffer,
+  // so no need to round-trip through bitcoinjs.ECPair (whose internal fields aren't public API).
   function getPrivkeyHex(words) {
     var seed = bip39.mnemonicToSeedSync(words);
     var child = bip32.fromSeed(seed).derivePath("m/44'/1237'/0'/0/0");
-    return computeRawPrivkey(child);
+    return child.privateKey.toString('hex');
   }
 
   var mnemonic     = bip39.generateMnemonic();
-  var privKey      = getPrivkeyHex(mnemonic).__D.toString('hex');
+  var privKey      = getPrivkeyHex(mnemonic);
   var senderPubkey = nobleSecp256k1.getPublicKey(privKey, true).substring(2);
+
+  // ── Decimal parsing ──────────────────────────────────────────────────────────
+  // String-based, like viem's parseUnits: avoids the IEEE-754 precision loss that
+  // parseFloat(amount) * 1e18 would introduce for amounts with many decimal places.
+  function parseDecimalToBaseUnits(amount, decimals) {
+    var neg = false;
+    var str = String(amount).trim();
+    if (str[0] === '-') { neg = true; str = str.slice(1); }
+    var parts = str.split('.');
+    var whole = parts[0] || '0';
+    var frac  = (parts[1] || '').slice(0, decimals);
+    frac += '0'.repeat(decimals - frac.length);
+    var result = BigInt(whole + frac || '0');
+    return neg ? -result : result;
+  }
 
   // ── Wallet discovery (fires immediately so wallets have time to register) ───
   // EIP-6963: any EVM wallet extension announces itself via this event pair.
@@ -512,7 +526,7 @@
     if (prefix === 'eip155:' && api.request) {
       api.request({ method: 'eth_requestAccounts' })
         .then(function(accounts) {
-          var valueHex = '0x' + BigInt(Math.round(parseFloat(amount) * 1e18)).toString(16);
+          var valueHex = '0x' + parseDecimalToBaseUnits(amount, 18).toString(16);
           return api.request({
             method: 'eth_sendTransaction',
             params: [{ from: accounts[0], to: wallet.address, value: valueHex }]
@@ -602,6 +616,8 @@
     // Publish Kind 9736 Spark Request regardless of payment path
     publishSparkRequest(currentRecipient.pubkey, w.asset, amount, function(id) {
       log('Kind 9736 published — ID: ' + id.substring(0, 20) + '…');
+    }, function(errMsg) {
+      resultDiv.innerHTML += '<br><span style="color:#f87171;">✗ ' + escHtml(errMsg) + '</span>';
     });
 
     // Prefer extension on desktop, fall back to deep link on mobile
@@ -622,7 +638,17 @@
   // family, distinct mechanism: opens native wallet (extension or app) instead
   // of settling in-app over Lightning. No receipt event is defined: the sender
   // receives confirmation directly from their wallet extension or app.
-  function publishSparkRequest(recipientPubkey, asset, amount, onPublished) {
+  function publishSparkRequest(recipientPubkey, asset, amount, onPublished, onError) {
+    // Guard against sending before the relay connection is open (e.g. user
+    // clicks Spark immediately after page load, before the WS handshake completes) —
+    // otherwise socket.send() fails silently with an uncaught exception.
+    if (!socket || socket.readyState !== 1) {
+      var errMsg = 'Not connected to relay — Spark Request not sent.';
+      log(errMsg);
+      if (onError) onError(errMsg);
+      return;
+    }
+
     var now  = Math.floor(Date.now() / 1000);
     var tags = [
       ['p', recipientPubkey],
