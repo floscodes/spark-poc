@@ -366,7 +366,9 @@
           asset: 'xtm',
           chain: 'tari:mainnet',
           address: '12K2JXM654xRpN3bVQfwGhTmKzAe8YuDcS7jLqB9mXvH2nW',
-          deeplink_template: 'tari://payments/send?tariAddress={address}&amount={amount}'
+          // Tari deep link scheme puts the network right after tari:// (mainnet/testnet/nextnet)
+          // and uses pubKey, not tariAddress, as the recipient param.
+          deeplink_template: 'tari://mainnet/payments/send?amount={amount}&pubKey={address}'
         },
         {
           asset: 'sui',
